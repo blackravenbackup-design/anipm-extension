@@ -205,6 +205,40 @@ class DefaultExtension extends MProvider {
 
     const bootstrapUrl = `${this.baseUrl}/api/anime/playback-bootstrap/${encodeURIComponent(source)}/${encodeURIComponent(id)}?ep=${encodeURIComponent(ep)}&lang=sub`;
     const pb = await this._getJson(bootstrapUrl);
+    const anilistId = source === "anilist"
+      ? String(id)
+      : (pb.core && pb.core.anilistId ? String(pb.core.anilistId) : "");
+
+    // 1. Try Beta Server direct multi-audio HLS stream (.m3u8)
+    if (anilistId) {
+      try {
+        const beta = await this._getJson(`${this.baseUrl}/api/anime/beta-server/${encodeURIComponent(anilistId)}`);
+        const epInt = parseInt(ep, 10);
+        if (beta && beta.available && Array.isArray(beta.episodes) && beta.episodes.indexOf(epInt) !== -1) {
+          const watchPath = String(beta.path || "").replace(/^\/watch\//, "");
+          const split = watchPath.lastIndexOf("-");
+          if (split > 0 && beta.origin) {
+            const origin = String(beta.origin).replace(/\/$/, "");
+            const slug = watchPath.slice(0, split);
+            const betaId = watchPath.slice(split + 1);
+            const epPad = String(epInt).padStart(4, "0");
+            const masterUrl = `${origin}/hls/${betaId}-${slug}/E${epPad}/master.m3u8`;
+            videos.push({
+              url: masterUrl,
+              originalUrl: masterUrl,
+              quality: "AniPM - Multi Audio (HLS)",
+              headers: {
+                "Referer": origin + "/",
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+              }
+            });
+          }
+        }
+      } catch (e) {
+        // Ignore beta-server error
+      }
+    }
+
     const selection = pb.settlarSelection;
     if (!selection) {
       return videos;
@@ -233,7 +267,10 @@ class DefaultExtension extends MProvider {
       channels.push({ channel: "sub", label: "AniPM - Sub" });
     }
 
-    const headers = this.getHeaders(this.baseUrl);
+    const settlarHeaders = {
+      "Referer": "https://embed.settlar.io/",
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    };
     for (const ch of channels) {
       const sessionUrl =
         `${this.baseUrl}/api/anime/settlar/session` +
@@ -246,12 +283,33 @@ class DefaultExtension extends MProvider {
       try {
         const sess = await this._getJson(sessionUrl);
         if (sess && sess.embedUrl) {
-          videos.push({
-            url: sess.embedUrl,
-            originalUrl: sess.embedUrl,
-            quality: ch.label,
-            headers: headers
-          });
+          const match = String(sess.embedUrl).match(/t=([^&]+)/);
+          if (match && match[1]) {
+            const apiRes = await this.client.get(
+              `https://embed.settlar.io/api/embed/session?t=${match[1]}`,
+              {
+                "Referer": "https://embed.settlar.io/embed/v1",
+                "Accept": "application/json",
+                "User-Agent": settlarHeaders["User-Agent"]
+              }
+            );
+            const streamData = JSON.parse(apiRes.body);
+            if (streamData && streamData.source) {
+              const subs = Array.isArray(streamData.subtitles)
+                ? streamData.subtitles.filter(s => s && s.url).map(s => ({
+                    file: s.url,
+                    label: s.label || "English"
+                  }))
+                : [];
+              videos.push({
+                url: streamData.source,
+                originalUrl: streamData.source,
+                quality: ch.label,
+                headers: settlarHeaders,
+                subtitles: subs
+              });
+            }
+          }
         }
       } catch (e) {
         // Skip unavailable channel
