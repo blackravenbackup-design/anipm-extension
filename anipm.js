@@ -12,7 +12,7 @@ const mangayomiSources = [
     "isNsfw": false,
     "hasCloudflare": false,
     "sourceCodeUrl": "https://raw.githubusercontent.com/blackravenbackup-design/anipm-extension/main/anipm.js",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "isManga": false,
     "itemType": 1,
     "isFullData": false,
